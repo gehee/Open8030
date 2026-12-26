@@ -56,7 +56,13 @@ static void ap_tests(void)
 	assert(le32(ap_parsed.plan) == 5839000 && !memcmp(ap_parsed.plan + 40, (uint8_t[]){0x23,0x31,0x29,0x35}, 4));
 	/* What the AP path does not run is refused. */
 	assert(ap_changed("\"tx_mode\":\"2TX_STBC\"", "\"tx_mode\":\"2TX\"") == -95);
+	/* Two antennas (the GT Pro): both slot directions, or neither. */
+	assert(c.plan[16 + 30] == 0);
 	assert(ap_changed("\"rx_mode\":\"1T1R\"", "\"rx_mode\":\"2T2R_STBC\"") == -95);
+	assert(ap_changed("\"tx_mode\":\"1TX\"", "\"tx_mode\":\"2TX_STBC\"") == -95);
+	assert(!ap_changed("\"tx_mode\":\"1TX\",\"retx_count\":6},\"rx\":{\"payload\":true,\"bandwidth\":\"2.5\",\"enable_tintlv\":true,\"tintlv_num\":1,\"tintlv_len\":12,\"fch_info_len\":96,\"rx_mode\":\"1T1R\"",
+		"\"tx_mode\":\"2TX_STBC\",\"retx_count\":6},\"rx\":{\"payload\":true,\"bandwidth\":\"2.5\",\"enable_tintlv\":true,\"tintlv_num\":1,\"tintlv_len\":12,\"fch_info_len\":96,\"rx_mode\":\"2T2R_STBC\""));
+	assert(ap_parsed.plan[16 + 30] == 1);
 	assert(ap_changed("\"mode\":\"1V1\"", "\"mode\":\"1V3\"") == -95);
 	assert(ap_changed("\"pwr_init\":10", "\"pwr_init\":11") == -22);   /* no 11 dBm row */
 	assert(ap_changed("\"retx_count\":100", "\"retx_count\":128") == -22);

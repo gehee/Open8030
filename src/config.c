@@ -188,9 +188,13 @@ static int parse_ap(struct ar_config *out, struct ar_json root, struct ar_json b
 	/* channel.mode "manu", or "auto": the AP's own hopping on from the start. */
 	unsigned auto_start = !equal(channel, "mode", "auto");
 	if (!auto_start) { int error = equal(channel, "mode", "manu"); if (error) { return error; } }
-	/* Broadcast out on two streams (STBC), the slot in on one. */
+	/* Broadcast out on two streams (STBC). The slot runs on one antenna, or on
+	 * two on an air unit that has them (the Ascent GT Pro): both directions
+	 * the same, a mix is refused. Kept in plan byte 30. */
+	unsigned two_antennas = !ar_json_path(basic, "para.slot.rx", &row) && !equal(row, "rx_mode", "2T2R_STBC");
 	const char *profiles[] = {"para.br.tx", "para.br.rx", "para.slot.tx", "para.slot.rx"};
-	const char *modes[] = {"2TX_STBC", "2T2R_STBC", "1TX", "1T1R"};
+	const char *modes[] = {"2TX_STBC", "2T2R_STBC", two_antennas ? "2TX_STBC" : "1TX",
+		two_antennas ? "2T2R_STBC" : "1T1R"};
 	for (unsigned i = 0; i < 4; i++) {
 		if (ar_json_path(basic, profiles[i], &row)) { return -22; }
 		const char *enabled[] = {"payload", "enable_tintlv"};
@@ -209,7 +213,7 @@ static int parse_ap(struct ar_config *out, struct ar_json root, struct ar_json b
 	memcpy(p, "AP04", 4); put32(plan + 12, 76);
 	if (mac(ap, "mac", p + 4)) { return -22; }
 	ar_config_identity(&c, p + 4);
-	p[22] = p[23] = 2;
+	p[22] = p[23] = 2; p[30] = (uint8_t)two_antennas;
 	if (ar_json_path(channel, "freq", &array)) { return -22; }
 	unsigned count = 0;
 	for (; count < 42; count++) {

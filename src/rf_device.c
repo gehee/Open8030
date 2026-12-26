@@ -144,6 +144,7 @@ static struct ar_rf_recovery_info recovery = {.version = 2};
 static unsigned recovery_reset_pending;
 static void recover_host(void);
 static unsigned ap_role;
+static unsigned ap_two_antennas;   /* AP04 plan byte 30: the slot on two antennas (the Ascent GT Pro) */
 static void ap_command_done(unsigned command, const uint8_t *payload);
 static void ap_trace_irq(unsigned index);
 static struct ar_rf_ap_trace ap_trace;
@@ -3511,6 +3512,13 @@ static void ap_auto_channel(void)
 	ar_hop_measure_reset(&ap_measure);
 	ap_info.hop_last = receiver.channel_index | (uint32_t)target << 8 | measure << 16;
 }
+/* Receive path B combined with path A, as stock's registers stand on a
+ * two-antenna radio: its AP touches none of them unless its slot is 1T1R. */
+static void combine_path_b(void)
+{
+	field(0xc000101, 1); field(0xc001701, 1);
+	field(0xa200701, 0); field(0xa2c000c, 0); field(0xa2c100c, 0);
+}
 static void ap_configure_radio(uint64_t pll, uint32_t frequency)
 {
 	ap_tune(pll, frequency);
@@ -3524,12 +3532,15 @@ static void ap_configure_radio(uint64_t pll, uint32_t frequency)
 #else
 		uint32_t rx = user == 8 ? 0x3cb0a2ac : 0x3cb0a12b;
 #endif
+		/* The receive mode [7:6]: 0 1T1R, 2 2T2R_STBC (stock's table). */
+		if (ap_two_antennas && user != 8) { rx = (rx & ~0xc0u) | 0x80; }
 		uint32_t band = user == 8 ? 0x88cc0000 : user == 9 ? 0x22cc0000 : 0x28cc0000;
 		write32(BB + 0x9a0 + user * 8, rx);
 		update(BB + 0x9a4 + user * 8, 0xffffc000, band);
 		/* TX profiles: user 8 starts at 5 MHz, MCS 0 (stock's first link
 		 * word); the others are not sent from but carry stock's fields. */
-		write32(BB + 0xb00 + user * 4, user == 8 ? 0x14486032 : 0x14093021);
+		write32(BB + 0xb00 + user * 4, user == 8 ? 0x14486032 :
+			ap_two_antennas ? 0x14493021 : 0x14093021);   /* [23:22] 0 1TX, 1 2TX_STBC */
 	}
 	/* Broadcast HARQ retransmission: off until a ground connects, as stock
 	 * builds its frame; ap_link_changed() turns it on with its requests. */
@@ -3564,11 +3575,15 @@ static void ap_configure_radio(uint64_t pll, uint32_t frequency)
 	 * (0); the stock AP holds 1, its receive user being the slot's. */
 	field(0xbf00002, 1);
 	write32(BB + 0xaf4, 0x0002870b);     /* stock's interrupt source masks */
-	/* Path B off, as the air unit's host asks at start (PRJ_CMD_RF_PATH_CTRL
-	 * path 1, TX and RX, 0): its TX/RX enables, then path A's weights alone. */
-	field(0x0000301, 0); field(0x0000501, 0);
-	field(0xc000101, 0); field(0xa200701, 1);
-	field(0xa2c000c, 0xfff); field(0xa2c100c, 0); field(0xc001701, 0);
+	if (ap_two_antennas) {
+		field(0x0000301, 1); field(0x0000501, 1); combine_path_b();
+	} else {
+		/* Path B off, as the air unit's host asks at start (PRJ_CMD_RF_PATH_CTRL
+		 * path 1, TX and RX, 0): its TX/RX enables, then path A's weights alone. */
+		field(0x0000301, 0); field(0x0000501, 0);
+		field(0xc000101, 0); field(0xa200701, 1);
+		field(0xa2c000c, 0xfff); field(0xa2c100c, 0); field(0xc001701, 0);
+	}
 	/* The AP receives the ground's slot with its own identity (the ground
 	 * switches to the AP's hash at admission); the DEV path cleared these. */
 	field(0xde00008, ap_identity_hash); field(0xdf00008, ap_identity_hash);
@@ -4446,7 +4461,8 @@ static int configure_monitor(uint32_t frequency, uint32_t milliseconds, uint8_t 
 		     (operation < 67 || memcmp(channels, "AP04", 4))) || channels[20] > 2 ||
 		    channels[21] >= (length - prefix) / 4) { return failure(-22); }
 		if (operation >= 58 && (channels[24] > 63 || channels[26] > 63)) { return failure(-22); }
-		if (operation >= 59 && (channels[28] > 63 || channels[29] > (operation >= 61 ? 127 : 0) || channels[30] || channels[31])) { return failure(-22); }
+		if (operation >= 59 && (channels[28] > 63 || channels[29] > (operation >= 61 ? 127 : 0) || 
+		    channels[30] > (memcmp(channels, "AP04", 4) ? 0 : 1) || channels[31])) { return failure(-22); }
 		if (operation >= 67) {
 			if (ar_dev_mcs_decode_config(&policy, channels + 32, AR_DEV_MCS_CONFIG_BYTES)) { return failure(-22); }
 			for (unsigned i = 0; i < 25; i++) {
@@ -4471,6 +4487,7 @@ static int configure_monitor(uint32_t frequency, uint32_t milliseconds, uint8_t 
 		}
 		if (operation == 76) { scan_channels = channels + prefix; scan_count = count; }
 		ap_role = operation >= 67 && !memcmp(channels, "AP04", 4);
+		ap_two_antennas = ap_role && channels[30];
 		memset(&dev_config, 0, sizeof dev_config);
 		memcpy(dev_config.local, channels + 4, 4);
 		memcpy(dev_config.configured_peer, channels + 8, 4);
@@ -5998,7 +6015,9 @@ static void reapply_power(unsigned user)
  * bit 0 selects TX, bit 1 selects RX. In particular, the ground host's
  * {1,1,0} disables only TX B; RX B and its combining weights must survive.
  * Stock disabling RX also removes B from combining; re-enabling the chain
- * alone does not restore that receive-mode configuration. */
+ * alone does not restore that receive-mode configuration. A two-antenna air
+ * unit gets it back here: its host turns B off in standby and on to fly, and
+ * on stock's firmware it then receives on one antenna until it restarts. */
 static void rf_path_b(unsigned directions, unsigned enable)
 {
 	if (directions & 1) { field(0x0000301, enable); }
@@ -6008,7 +6027,7 @@ static void rf_path_b(unsigned directions, unsigned enable)
 			field(0xc000101, 0); field(0xc001701, 0);
 			field(0xa200701, 1);
 			field(0xa2c000c, 0xfff); field(0xa2c100c, 0);
-		}
+		} else if (ap_two_antennas) { combine_path_b(); }
 	}
 }
 /* PRJ_CMD_SET_GPIO (stock prj_rpc_set_gpio), one word: [2:0] bank (A-D),
@@ -6033,6 +6052,17 @@ static int set_gpio(uint32_t word)
 	uint32_t base = 0x0a10a000 + level[bank];
 	update(base + 4, mode == 1 ? 1u << pin : 0, mode == 1 ? 0 : 1u << pin);
 	if (mode == 1) { update(base, 1u << pin, value << pin); }
+	return 0;
+}
+/* PRJ_CMD_SET_EXT_PA: the Ascent GT Pro's external amplifier, four pins (A4,
+ * C4, C0, C3). In the path (0) they are inputs, as at boot. Stock's bypass (1)
+ * drives them 1, 0, 0, 0 and leaves closed-loop power with it: refused, as the
+ * chip's power without the amplifier is not calibrated here. */
+static int set_ext_pa(unsigned bypass)
+{
+	static const uint32_t in_path[4] = {0x23820, 0x4c22, 0x4402, 0x4a1a};
+	if (!ap_two_antennas || bypass) { return -95; }
+	for (unsigned i = 0; i < 4; i++) { (void)set_gpio(in_path[i]); }
 	return 0;
 }
 /* The radio chip's ADC (stock PRJ 0x8a start / 0x8b stop / GET 0x89): BB
@@ -6067,7 +6097,8 @@ static void adc_poll(void)
 	if (mv > 0) { adc.mv[adc.channel] = mv; adc.samples++; }
 }
 /* SET 0xc8, the project dispatch: [0] sub-command, arguments from [4].
- * 0xcb path control {path, direction mask (TX=1, RX=2), enable}, 0x0e GPIO, 0x8a/0x8b ADC. */
+ * 0xcb path control {path, direction mask (TX=1, RX=2), enable}, 0x0e GPIO,
+ * 0x0f external amplifier, 0x8a/0x8b ADC. */
 int ar_rf_host_project(const uint8_t *in, size_t length)
 {
 	if (!in || length < 8) { return -22; }
@@ -6079,6 +6110,8 @@ int ar_rf_host_project(const uint8_t *in, size_t length)
 		return 0;
 	case 0x0e:
 		return set_gpio(in[4] | (uint32_t)in[5] << 8 | (uint32_t)in[6] << 16 | (uint32_t)in[7] << 24);
+	case 0x0f:
+		return set_ext_pa(in[4]);
 	case 0x8a:
 		if (length < 12 || in[4] > 5) { return -22; }
 		adc_start(in[4], in[8] | (uint32_t)in[9] << 8 | (uint32_t)in[10] << 16 | (uint32_t)in[11] << 24);

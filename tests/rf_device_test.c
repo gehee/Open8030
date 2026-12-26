@@ -138,7 +138,7 @@ void ar_rf_test_write(uint32_t address, uint32_t value)
 	assert((address >= 0x0a110000 && address < 0x0a111000) ||
 	       (address >= 0x0a104000 && address < 0x0a104204) ||
 	       address == 0x0a1060c8 ||
-	       (address >= 0x0a10a02c && address < 0x0a10a034) || address == 0x0a090140 ||
+	       (address >= 0x0a10a02c && address < 0x0a10a038) || (address >= 0x0a10a040 && address < 0x0a10a060) || address == 0x0a090140 ||
 	       (address >= 0x00140000 && address < 0x00140300) ||
 	       address == 0xe0800008 || (address >= 0xe0801120 && address < 0xe0801180));
 	*reg(address) = value; writes++;
@@ -2144,6 +2144,39 @@ int main(void)
 			assert(!ar_rf_host_control(1,0));
 			if (cycle < 2) { assert(!ar_rf_host_control(0,0)); }
 		}
+		/* One antenna: the slot 1TX/1T1R, path B off, its amplifier command unknown. */
+		assert((*reg(0x0a1109a0) & 0xc0) == 0 && (*reg(0x0a110b00) >> 22 & 3) == 0);
+		assert(!(*reg(0x0a110000) & 0x28) && (*reg(0x0a110a20) & 0x80) && (*reg(0x0a110a2c) & 0xfff) == 0xfff);
+		uint8_t amplifier[8] = {0x0f,0,0,0,0,0,0,0};
+		assert(ar_rf_host_project(amplifier,sizeof amplifier) == -95);
+		/* Two (the Ascent GT Pro): 2TX_STBC/2T2R_STBC, path B on and combined;
+		 * the broadcast's own profile does not change. */
+		uint32_t broadcast_rx = *reg(0x0a1109e0) & 0xffffc000, broadcast_tx = *reg(0x0a110b20) >> 22 & 3;
+		ap_plan[30] = 2;
+		assert(ar_rf_prepare_config(5770000,4,ap_plan,sizeof ap_plan,0,&ap_power) == -22);
+		ap_plan[30] = 1;
+		assert(!ar_rf_prepare_config(5770000,4,ap_plan,sizeof ap_plan,0,&ap_power));
+		assert((*reg(0x0a1109a0) & 0xc0) == 0x80 && (*reg(0x0a110b00) >> 22 & 3) == 1);
+		assert((*reg(0x0a1109e0) & 0xffffc000) == broadcast_rx && (*reg(0x0a110b20) >> 22 & 3) == broadcast_tx);
+		for (unsigned step = 0; step < 3; step++) {
+			/* As configured, off as in standby, on again: combined again. */
+			unsigned on = step != 1;
+			if (step) {
+				uint8_t path[8] = {0xcb,0,0,0,1,3,(uint8_t)on,0};
+				assert(!ar_rf_host_project(path,sizeof path));
+			}
+			assert((*reg(0x0a110000) & 0x28) == (on ? 0x28u : 0) && (*reg(0x0a110a20) & 0x80) == (on ? 0 : 0x80u));
+			assert((*reg(0x0a110a2c) & 0x0fff0fff) == (on ? 0 : 0xfffu) && (*reg(0x0a110c00) & 0x00800002) == (on ? 0x00800002u : 0));
+		}
+		/* The amplifier in the path: its four pins GPIO inputs. The bypass is refused. */
+		*reg(0x0a10a044) = 0; *reg(0x0a10a05c) = 0;
+		assert(!ar_rf_host_project(amplifier,sizeof amplifier));
+		assert(*reg(0x0a10a044) == 0x10 && *reg(0x0a10a05c) == 0x19);
+		amplifier[4] = 1;
+		assert(ar_rf_host_project(amplifier,sizeof amplifier) == -95 && *reg(0x0a10a05c) == 0x19);
+		/* A ground keeps byte 30 reserved. */
+		memcpy(ap_plan,"DEV4",4);
+		assert(ar_rf_prepare_config(5770000,4,ap_plan,sizeof ap_plan,0,&saved_power) == -22);
 	}
 	before_writes = writes;
 	assert(ar_rf_prepare_config(5770000,4,search_plan,sizeof search_plan,1,NULL)==-22);
