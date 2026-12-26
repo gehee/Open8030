@@ -10,7 +10,8 @@
  * Pin records: from the stock firmware board pinmux init (offline). The
  * register defaults are the Ascent Lite's: both images' initialisers write the
  * same 704 values.
- * Reverse engineered from the stock firmware. Not run on hardware yet. */
+ * Reverse engineered from the stock firmware. Run on hardware from RAM at
+ * 25 mW (2026-12-23); full power not tried. */
 #include "ar_boot.h"
 
 #include "bb_defaults.inc"

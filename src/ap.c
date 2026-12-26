@@ -68,7 +68,10 @@ size_t ar_ap_control(struct ar_ap *ap, uint8_t *out, size_t capacity)
 	uint8_t c[200] = {0};
 	size_t n = 32;
 	unsigned extensions = 0;
-	c[3] = 0x40;                /* mode 0, bit 6 as stock sends it */
+	/* Mode 0; bit 6: the ground sends its slot 1TX, clear: 2TX_STBC. It must
+	 * match our receive mode: neither decodes the other (GT Pro 4W, stock and
+	 * Open8030, 2026-12-23). */
+	c[3] = ap->config.two_antennas ? 0 : 0x40;
 	c[4] = 1;                   /* slot bitmap: slot 0 */
 	c[6] = c[7] = ap->config.channel;
 	memcpy(c + 8, ap->config.local, 4);

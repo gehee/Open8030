@@ -12,7 +12,7 @@ does not establish compatibility between products, transports or revisions.
 | `ascent-vrx.c` | Regular Ascent VRX, SDIO DEV; matched v0.2.0 bench profile |
 | `ascent-lite.c` | Upstream Lite profile, SDIO AP |
 | `ascent-lite-plus.c` | Upstream Lite Plus profile, SDIO AP |
-| `ascent-gt-pro.c` | Ascent GT Pro 4W (board 4861), SDIO AP with two antennas and an external amplifier; built offline, not run on hardware |
+| `ascent-gt-pro.c` | Ascent GT Pro 4W (board 4861), SDIO AP with two antennas and an external amplifier; loaded from RAM on hardware, linked at 25 mW with live video sent to a P1 Nano VRX |
 | `betafpv-p1-gnd.c` | BETAFPV P1 ground units (VR04 goggles, VR04 Pro, Nano VRX, VRX), SDIO DEV; fpvOS RAM-boot reception and live-video tested |
 | `betafpv-p1-air.c` | BETAFPV P1 Air Unit, stock 1.0.44, SDIO AP; profile only, transport integration pending |
 | `ascent-vrx-pro.c` | Upstream VRX Pro profile, USB DEV |

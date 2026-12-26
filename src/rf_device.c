@@ -3562,7 +3562,10 @@ static void ap_configure_radio(uint64_t pll, uint32_t frequency)
 	write32(BB + 0xa00, 0x0b320da3); write32(BB + 0xa10, 0x0b320da3);
 #endif
 	write32(BB + 0xa20, 0x400300ca); write32(BB + 0xa2c, 0x00000fff);
-	write32(BB + 0xa48, 0); write32(BB + 0xa68, 0x100a0931); write32(BB + 0xafc, 0x40020008);
+	/* 0xa68 [7:0]: 0x31 on a stock Lite, the default 0x42 on a stock GT Pro
+	 * (both measured). The link does not depend on it. */
+	write32(BB + 0xa48, 0); write32(BB + 0xa68, ap_two_antennas ? 0x100a0942 : 0x100a0931);
+	write32(BB + 0xafc, 0x40020008);
 	update(BB + 0x80c, 0x00980000, 0x00980000); update(BB + 0x808, 0x4000, 0x4000);
 	write32(BB + 0x010, 0x40800000); write32(BB + 0x04c, 0xb0000000);
 	update(BB + 0x800, 0x80, 0x80);      /* set on every stock AP, never on a DEV */
@@ -3725,7 +3728,7 @@ static void ap_apply_frame_mode(unsigned mode)
 	ap_frame_pending = 0;
 	if ((mode != 0 && mode != 2) || mode == ap_frame_mode) { return; }
 	ap_trace_mark(30 + mode, read32(BB + 0xa10), read32(BB + 0x9a0), read32(BB + 0xb20));
-	write32(BB + 0x9a0, mode == 2 ? 0x3cb0012a : 0x3cb0a12b);
+	write32(BB + 0x9a0, (mode == 2 ? 0x3cb0012a : 0x3cb0a12b) | (ap_two_antennas ? 0x80 : 0));
 	field(0xa100010, mode == 2 ? 0x07a3 : 0x0da3);
 	int held = hold_engines(); release_engines();
 	ap_trace_mark(33, read32(BB + 0xa10), read32(BB + 0x9a0), (uint32_t)held);
@@ -4884,7 +4887,8 @@ static int configure_monitor(uint32_t frequency, uint32_t milliseconds, uint8_t 
 		ap_identity_hash = identity_hash;
 		ap_configure_radio(pll, frequency);
 		struct ar_ap_config link = {.ground_count = 0, .channel = dev_config.receive_channel,
-			.status = 0x50, .login_value = 0x0f, .timeout_ms = 1000};
+			.status = 0x50, .login_value = 0x0f, .timeout_ms = 1000,
+			.two_antennas = (uint8_t)ap_two_antennas};
 		memcpy(link.local, dev_config.local, 4);
 		ar_ap_init(&ap_link, &link, (uint8_t)(read32(TIMER) | 1));
 		ar_dev_stream_init(&dev_stream);

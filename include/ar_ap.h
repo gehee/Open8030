@@ -33,6 +33,7 @@ struct ar_ap_config {
 	uint8_t status;                         /* extension 3 and compact byte 4 (stock 0x50) */
 	uint8_t login_value;                    /* login record byte 1 (stock 0x0f) */
 	uint16_t timeout_ms;                    /* no report for this long: ground gone */
+	uint8_t two_antennas;                   /* the slot is received 2T2R_STBC: the ground must send it so */
 	uint8_t pairing;                        /* binding: slot 0 offered for pairing, any ground served */
 };
 enum ar_ap_state { AR_AP_IDLE = 0, AR_AP_LOGIN = 1, AR_AP_CONNECTED = 2 };

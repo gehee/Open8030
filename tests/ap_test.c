@@ -128,6 +128,22 @@ int main(void)
 
 	/* Reconfiguring away the connected ground drops it; pairing serves anyone. */
 	report(r, 1, 8, 15, gnd_mac); assert(ar_ap_report(&again, r, 16, 1100) == 1);
+	/* Two antennas: the same broadcast but for byte 3 bit 6 (and the check),
+	 * in the idle form and in the login one. */
+	{
+		struct ar_ap_config two = c; two.two_antennas = 1;
+		struct ar_ap one_ap, two_ap; uint8_t a[200], b[200], r[16];
+		ar_ap_init(&one_ap, &c, 0x5a); ar_ap_init(&two_ap, &two, 0x5a);
+		for (unsigned login = 0; login < 2; login++) {
+			size_t length = ar_ap_control(&one_ap, a, sizeof a);
+			assert(length && ar_ap_control(&two_ap, b, sizeof b) == length);
+			assert(a[3] == 0x40 && b[3] == 0 && b[2] == ar_ap_checksum(b, length, 2));
+			b[3] = a[3]; b[2] = a[2]; assert(!memcmp(a, b, length));
+			report(r, 1, 8, 15, gnd_mac);
+			(void)ar_ap_report(&one_ap, r, 16, 10); (void)ar_ap_report(&two_ap, r, 16, 10);
+			assert(one_ap.state == AR_AP_LOGIN && two_ap.state == AR_AP_LOGIN);
+		}
+	}
 	struct ar_ap_config none = c; none.ground_count = 0;
 	ar_ap_configure(&again, &none);
 	assert(again.state == AR_AP_IDLE);
