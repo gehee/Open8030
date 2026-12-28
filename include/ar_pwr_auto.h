@@ -191,8 +191,7 @@ int ar_pwr_auto_db10(uint32_t raw);
  * 20.4; three outdoor flights that need the power 294-316 -> 279-301 mW, the
  * worst 1% and 5% the same. 68/74 saved a little more for twice the changes.
  * Off until the host asks for it (AR_REQ_RF_SPARE_POWER), and off again when
- * the link ends: flown with the Nexus X5S only, so kestrel-gnd asks for it
- * with that air unit. Off, every request is what it was without the rule.
+ * the link ends: kestrel-gnd asks on a VRX Pro. Off, every request is what it was without the rule.
  * Measured on the VRX Pro only. Another ground with another receiver in front
  * of the radio may read another gain for the same signal: re-measure (the
  * SNR limit still brings the power back if it is wrong). */
