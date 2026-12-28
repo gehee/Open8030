@@ -29,7 +29,9 @@ void ar_pwr_auto_init(struct ar_pwr_auto *ctx)
 		.clean_dbm = AR_PWR_AUTO_CLEAN_DBM, .ceiling_db10 = AR_PWR_AUTO_CEILING_DB10,
 		.ceiling_slope_db10 = AR_PWR_AUTO_CEILING_SLOPE, .knee_dbm = AR_PWR_AUTO_KNEE_DBM,
 		.knee_slope_db10 = AR_PWR_AUTO_KNEE_SLOPE, .down_step = AR_PWR_AUTO_DOWN_STEP,
-		.up_step = AR_PWR_AUTO_UP_STEP, .up_hold_ms = AR_PWR_AUTO_UP_HOLD_MS};
+		.up_step = AR_PWR_AUTO_UP_STEP, .up_hold_ms = AR_PWR_AUTO_UP_HOLD_MS,
+		.spare_gain = AR_PWR_AUTO_SPARE_GAIN, .short_gain = AR_PWR_AUTO_SHORT_GAIN,
+		.spare_snr_db10 = AR_PWR_AUTO_SPARE_SNR_DB10};
 	ctx->max_dbm = ctx->min_dbm = 39;
 }
 
@@ -48,7 +50,7 @@ void ar_pwr_auto_reset(struct ar_pwr_auto *ctx)
 	if (!ctx) { return; }
 	ctx->peer_dbm = 0; ctx->window = 0; ctx->run = 0; ctx->filtered = 0; ctx->snr = 0; ctx->snr_db10 = 0; ctx->gain_x16 = 0;
 	ctx->verdict = 0; ctx->since_request = 0; ctx->slow_x16 = 0; ctx->best_dbm = 0; ctx->lower_since = 0; ctx->up_votes = 0;
-	ctx->up_at = 0;
+	ctx->up_at = 0; ctx->gain_peak_x16 = 0; ctx->peak_ms = 0; ctx->short_votes = 0;
 }
 
 /* 10^(db10 / 100) x 2^16, db10 in -400..400: whole dB from a table, the
@@ -149,6 +151,13 @@ unsigned ar_pwr_auto_record(struct ar_pwr_auto *ctx, uint32_t now_ms, unsigned e
 	const unsigned gain = (ctx->gain_x16 + 8u) >> 4;
 	const int current = ctx->peer_dbm ? ctx->peer_dbm : ctx->max_dbm;
 	const int short_snr = ctx->snr_db10 < p->target_db10;
+	/* Enough signal, by the gain (AR_PWR_AUTO_SPARE_GAIN). */
+	if (ctx->gain_x16 >= ctx->gain_peak_x16) { ctx->gain_peak_x16 = ctx->gain_x16; ctx->peak_ms = now_ms; }
+	else if (now_ms - ctx->peak_ms >= AR_PWR_AUTO_SPARE_DECAY_MS) {
+		ctx->gain_peak_x16 = ctx->gain_peak_x16 - ctx->gain_x16 > 16 ? (uint16_t)(ctx->gain_peak_x16 - 16) : ctx->gain_x16;
+		ctx->peak_ms = now_ms;
+	}
+	const int spare = p->spare_gain && gain <= p->short_gain && ctx->snr_db10 >= p->spare_snr_db10;
 	/* The receiver at its gain floor with the SNR short: overloaded, its
 	 * SNR falls with more power - down quickly, before the model. */
 	if (gain <= p->overload_gain && short_snr && current > ctx->min_dbm) {
@@ -158,11 +167,22 @@ unsigned ar_pwr_auto_record(struct ar_pwr_auto *ctx, uint32_t now_ms, unsigned e
 		return 1;
 	}
 	ctx->verdict = 0;
+	/* The signal weakens at a power brought down: back up at once, by what
+	 * is missing (a fade takes 20 dB in a few tenths of a second). */
+	ctx->short_votes = p->spare_gain && gain > p->short_gain && current < p->clean_dbm && current < ctx->max_dbm ?
+		(uint8_t)(ctx->short_votes < 255 ? ctx->short_votes + 1 : 255) : 0;
+	if (ctx->short_votes >= AR_PWR_AUTO_SHORT_RECORDS && ctx->since_request >= AR_PWR_AUTO_SHORT_RECORDS) {
+		const int top = p->clean_dbm < ctx->max_dbm ? p->clean_dbm : ctx->max_dbm;
+		const int up = current + (int)gain - p->spare_gain;
+		ctx->up_at = now_ms ? now_ms : 1; ctx->lower_since = 0;
+		*target_dbm = (uint8_t)(up > top ? top : up); *direction = 1;
+		return 1;
+	}
 	/* A fade: up from the fast SNR, once it has said so for up_records in a
 	 * row (~40 ms) - the slow one would take a few hundred ms to see it. */
 	if (ctx->since_request > p->up_records && gain > p->overload_gain) {   /* never up overloaded */
 		const uint8_t up = ar_pwr_auto_best(p, ctx->snr_db10, current, ctx->min_dbm, ctx->max_dbm);
-		ctx->up_votes = up > current ? (uint8_t)(ctx->up_votes < 255 ? ctx->up_votes + 1 : 255) : 0;
+		ctx->up_votes = up > current && !spare ? (uint8_t)(ctx->up_votes < 255 ? ctx->up_votes + 1 : 255) : 0;
 		if (ctx->up_votes >= p->up_records) {
 			ctx->up_votes = 0; ctx->lower_since = 0; ctx->best_dbm = up;
 			ctx->up_at = now_ms ? now_ms : 1;
@@ -173,7 +193,14 @@ unsigned ar_pwr_auto_record(struct ar_pwr_auto *ctx, uint32_t now_ms, unsigned e
 	/* Down on the SNR over ~300 ms (a fresh one after each request). */
 	if (ctx->since_request < p->up_records * 4u) { return 0; }
 	const int measured = ar_pwr_auto_db10((ctx->slow_x16 + 8u) >> 4);
-	const uint8_t best = ar_pwr_auto_best(p, measured, current, ctx->min_dbm, ctx->max_dbm);
+	uint8_t best = ar_pwr_auto_best(p, measured, current, ctx->min_dbm, ctx->max_dbm);
+	if (p->spare_gain && measured >= p->spare_snr_db10) {
+		/* No more than the weakest signal of the last seconds needs. */
+		const int peak = (ctx->gain_peak_x16 + 15) >> 4;
+		int enough = peak < p->spare_gain ? current - (p->spare_gain - peak) : current;
+		if (enough < ctx->min_dbm) { enough = ctx->min_dbm; }
+		if (best > enough) { best = (uint8_t)enough; }
+	}
 	ctx->best_dbm = best;
 	if (best > current) { ctx->lower_since = 0; return 0; }   /* up is the fast SNR's */
 	if (best == current) { ctx->lower_since = 0; return 0; }

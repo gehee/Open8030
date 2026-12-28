@@ -55,14 +55,14 @@ int main(void)
 	assert(ar_pwr_auto_best(pp, 140, 22, 13, 24) == 24);   /* the host's range holds */
 	assert(ar_pwr_auto_best(pp, 300, 22, 13, 26) <= 22);   /* at the ceiling: never up */
 
-	/* Records: 19.1 dB at 26 (gain 60, no overload): down after 2 s, 2 dB a
+	/* Records: 19.1 dB at 26 (gain 66: no overload, none to spare): down after 2 s, 2 dB a
 	 * request; at 24 21.3 dB (what the model expects) stays (23 would gain
 	 * under the 1 dB a move needs). */
 	ar_pwr_auto_reset(&c); c.peer_dbm = 26;
-	n = run(&c, &now, 1000, 0, raw_of(191), 60, &target, &direction);
+	n = run(&c, &now, 1000, 0, raw_of(191), 66, &target, &direction);
 	assert(n && n * 5 >= 2000 && target == 24 && direction == 2);
 	ar_pwr_auto_sent(&c, target, direction);
-	assert(!run(&c, &now, 1000, 0, raw_of(213), 60, &target, &direction));   /* holds at 24 */
+	assert(!run(&c, &now, 1000, 0, raw_of(213), 66, &target, &direction));   /* holds at 24 */
 	/* A deep fade at 24 (8 dB): up 2 dB within ~15 records (the fast SNR
 	 * settles in a few, then 8 in a row). */
 	n = run(&c, &now, 1000, 0, raw_of(80), 75, &target, &direction);
@@ -72,7 +72,7 @@ int main(void)
 	 * the last up, then the usual 2 s of the pick and down 2 dB. */
 	{
 		const uint32_t up = now;
-		n = run(&c, &now, 4000, 0, raw_of(191), 60, &target, &direction);
+		n = run(&c, &now, 4000, 0, raw_of(191), 66, &target, &direction);
 		assert(n && now - up >= AR_PWR_AUTO_UP_HOLD_MS + AR_PWR_AUTO_DOWN_MS && now - up <= AR_PWR_AUTO_UP_HOLD_MS + AR_PWR_AUTO_DOWN_MS + 50);
 		assert(target == 24 && direction == 2);
 		ar_pwr_auto_sent(&c, target, direction);
@@ -82,7 +82,7 @@ int main(void)
 	n = run(&c, &now, 1000, 0, raw_of(80), 75, &target, &direction);
 	assert(n && target == 26 && direction == 1);
 	ar_pwr_auto_sent(&c, target, direction);
-	assert(!run(&c, &now, 1900, 0, raw_of(191), 60, &target, &direction));   /* 9.5 s: still held */
+	assert(!run(&c, &now, 1900, 0, raw_of(191), 66, &target, &direction));   /* 9.5 s: still held */
 
 	/* At the gain floor with the SNR short (gain 28, 17 dB): down after 300
 	 * ms, whatever the model says. */
@@ -97,6 +97,42 @@ int main(void)
 	assert(!ar_pwr_auto_set_range(&c, 0, 0, 0) && !c.enabled);
 	ar_pwr_auto_reset(&c);
 	assert(!run(&c, &now, 1000, 0, raw_of(100), 80, &target, &direction));
+
+	/* Power to spare: a strong signal (gain 50) with the SNR at the
+	 * transmitter's ceiling (22.2 dB) goes down 2 dB a request, 2 s apart,
+	 * until the gain would pass 64: 12 dB lower here, from 26 to 14. The
+	 * gain follows the power dB for dB. */
+	ar_pwr_auto_init(&c); assert(!ar_pwr_auto_set_range(&c, 1, 26, 13)); c.peer_dbm = 26;
+	unsigned power = 26, moves = 0;
+	for (;;) {
+		n = run(&c, &now, 3000, 0, raw_of(222), (uint8_t)(52 + 26 - power), &target, &direction);
+		if (!n) { break; }
+		assert(direction == 2 && power - target <= 2 && n * 5 >= 2000 && ++moves <= 8);
+		power = target; ar_pwr_auto_sent(&c, target, direction);
+	}
+	assert(power == 14 || power == 15);
+	/* Never under the range, however strong. */
+	assert(!ar_pwr_auto_set_range(&c, 1, 26, 13)); ar_pwr_auto_reset(&c); c.peer_dbm = 13;
+	assert(!run(&c, &now, 3000, 0, raw_of(222), 40, &target, &direction));
+	/* A fade there (30 dB at once, the SNR with it): 22 dBm asked in one
+	 * request, within 16 records (~70 ms). */
+	n = run(&c, &now, 1000, 0, raw_of(120), 80, &target, &direction);
+	assert(n && n <= 16 && direction == 1 && target >= 15);
+	ar_pwr_auto_sent(&c, target, direction);
+	n += run(&c, &now, 1000, 0, raw_of(140), 78, &target, &direction);
+	assert(n <= 32 && direction == 1 && target >= 17);
+	/* A strong signal whose SNR another transmitter takes (gain 50, 16 dB):
+	 * no lower, and the model still climbs. */
+	ar_pwr_auto_reset(&c); c.peer_dbm = 19;
+	n = run(&c, &now, 1000, 0, raw_of(160), 50, &target, &direction);
+	assert(n && direction == 1 && target == 21);
+	/* A weak signal at 24 (gain 75, 20 dB): not touched by the rule. */
+	ar_pwr_auto_reset(&c); c.peer_dbm = 24;
+	assert(!run(&c, &now, 3000, 0, raw_of(213), 75, &target, &direction));
+	/* The rule off (spare_gain 0): the model alone, 24 dBm kept. */
+	ar_pwr_auto_init(&c); assert(!ar_pwr_auto_set_range(&c, 1, 26, 13)); c.policy.spare_gain = 0; c.peer_dbm = 24;
+	assert(!run(&c, &now, 3000, 0, raw_of(222), 50, &target, &direction));
+	ar_pwr_auto_init(&c);
 
 	/* The word on the air and back. */
 	uint32_t w = ar_pwr_auto_word(22, 2, 0);
@@ -114,7 +150,7 @@ int main(void)
 	ar_pwr_auto_init(&c); assert(!ar_pwr_auto_set_range(&c, 1, 26, 13));
 	ar_pwr_auto_peer(&c, 17);
 	n = run(&c, &now, 1000, 0, raw_of(140), 75, &target, &direction);
-	assert(n && target == 19 && direction == 1);   /* from 17 at 14 dB: 24 is the model's best, 2 dB a request */
+	assert(n && target == 22 && direction == 1);   /* from 17 at a gain of 75: 11 dB short, to clean_dbm at once */
 
 	/* The receiving side: clamped to its host's range; up to a target not
 	 * above the current power is current + 1; nothing without a range. */
@@ -125,6 +161,6 @@ int main(void)
 	assert(ar_pwr_auto_apply(26, 26, 1, 13, 26) == 0);
 	assert(ar_pwr_auto_apply(20, 18, 2, 20, 20) == 0);
 	assert(ar_pwr_auto_apply(20, 18, 3, 13, 26) == 0);
-	puts("Automatic power (transmitter ceiling model): dB scale, best power (a move for 1 dB or more), steps down, fade up 2 dB a step, hold after an up, gain floor, range, wire word and apply rules passed");
+	puts("Automatic power (transmitter ceiling model): dB scale, best power (a move for 1 dB or more), steps down, fade up 2 dB a step, hold after an up, power to spare and back, gain floor, range, wire word and apply rules passed");
 	return 0;
 }

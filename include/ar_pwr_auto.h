@@ -50,6 +50,10 @@ struct ar_pwr_auto_policy {
 	uint16_t down_ms, overload_ms;
 	uint16_t up_hold_ms;         /* no model down this long after an up */
 	uint8_t up_records, down_records;
+	/* Power to spare (below): 0 turns the rule off. */
+	uint8_t spare_gain;          /* the gain power is brought down towards */
+	uint8_t short_gain;          /* over it the power comes back up */
+	int16_t spare_snr_db10;      /* under it the gain has no say: the model alone */
 };
 struct ar_pwr_auto {
 	struct ar_pwr_auto_policy policy;
@@ -70,6 +74,11 @@ struct ar_pwr_auto {
 	uint8_t best_dbm, up_votes;
 	uint32_t lower_since;
 	uint32_t up_at;           /* when the last up was asked (0: none since a reset) */
+	/* Power to spare: the weakest signal lately (the filtered gain's peak,
+	 * x16, falling 1 dB per SPARE_DECAY_MS), and the ups in a row. */
+	uint16_t gain_peak_x16;
+	uint32_t peak_ms;
+	uint8_t short_votes;
 	uint32_t records, requests_up, requests_down;
 };
 /* The receiver's raw SNR in dB x 10: 100 log10(raw / 36); 0 or less for 0. */
@@ -155,6 +164,40 @@ int ar_pwr_auto_db10(uint32_t raw);
 #define AR_PWR_AUTO_UP_STEP           2
 #define AR_PWR_AUTO_UP_HOLD_MS    10000
 #define AR_PWR_AUTO_MOVE_X1000     1259   /* 1 dB: the least gain a move is made for (0.3 flipped 24 <-> 26 every 10-15 s far out, drive 2026-10-29) */
+/* Power to spare (2026-12-27). The model asks for the best SNR, so it never
+ * went lower for nothing lost: from 24 dBm its pick is 24 at every SNR from 21
+ * to 24 dB (22 predicts 0.2-0.6 dB more, under the 1 dB a move needs). Close
+ * by an air unit kept 24 dBm where 13 read the same (Nexus X5S, indoors: 22.2
+ * dB at 26 and 24 dBm, 22.5 at 13).
+ * The SNR cannot tell how much is to spare: close by it is the transmitter's
+ * own ceiling, which differs by unit and channel (22.0 dB at 5985 MHz, 25.9 at
+ * 5200, one Lite+). The gain can: it follows the received level dB for dB
+ * (Lite+ 25..13 dBm in 3 dB steps, line of sight: 27, 30, 33, 36, 39), and
+ * thermal SNR + gain is constant (the same sweep through the house, 13..22
+ * dBm): 93-94 dB at 40 MHz, 95-96 at 20, 95-99 at 10. So on the widest
+ * channel a gain of 64 is ~29.5 dB of thermal SNR, 1.1 dB off a 24 dB
+ * ceiling, and 70 is ~23.5, 3.2 dB off.
+ *  - down: the weakest signal of the last seconds is under spare_gain by a dB
+ *    or more: that much lower, at most down_step a request, after down_ms and
+ *    the hold after an up, as the model's own downs;
+ *  - up: the filtered gain over short_gain, SHORT_RECORDS in a row: back to
+ *    spare_gain (a fade is 20 dB in a few tenths of a second) in one request, up to clean_dbm (above it the model's);
+ *  - the model asks for no more while the gain says there is enough and the
+ *    SNR is at spare_snr or more. Under that something other than distance
+ *    takes the SNR (another transmitter), and more power does help: the
+ *    model decides alone, and nothing goes down.
+ * Replayed (tools/pwr_sim) over four flights of 2026-12-27, old against new:
+ * the Nexus's 255 -> 107 mW on average, SNR 22.0 dB both, the worst 5% 20.8 ->
+ * 20.4; three outdoor flights that need the power 294-316 -> 279-301 mW, the
+ * worst 1% and 5% the same. 68/74 saved a little more for twice the changes.
+ * Measured on the VRX Pro only. Another ground with another receiver in front
+ * of the radio may read another gain for the same signal: re-measure (the
+ * SNR limit still brings the power back if it is wrong). */
+#define AR_PWR_AUTO_SPARE_GAIN       64
+#define AR_PWR_AUTO_SHORT_GAIN       70
+#define AR_PWR_AUTO_SPARE_SNR_DB10  200
+#define AR_PWR_AUTO_SHORT_RECORDS     3
+#define AR_PWR_AUTO_SPARE_DECAY_MS  250   /* the peak falls 1 dB each: a dip counts for a while */
 /* The model's prediction at `dbm` (dB x 10) for a measured SNR (dB x 10) at
  * `now_dbm`, and the power it picks in [min, max] (exposed for tests and
  * the log). */
