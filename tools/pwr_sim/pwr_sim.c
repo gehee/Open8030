@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Automatic TX power replayed over a recorded link, through src/pwr_auto.c.
  *
- *   pwr_sim MAX MIN DISTORTS EXTRA_DB SLOPE < frames
+ *   pwr_sim MAX MIN DISTORTS EXTRA_DB SLOPE SPARE [trace] < frames
  *
  * A frame a line: seconds, the SNR read (dB), the lower of the two gains, the
  * width (MHz), the dBm it was sent at, 1 while armed. For a power other than
@@ -11,6 +11,7 @@
  * estimator, another transmitter) stays. DISTORTS 1 adds the Lite+
  * transmitter's own noise above 21 dBm, as measured at 1 m on 2026-12-27.
  * EXTRA_DB weakens the whole recording: the same flight farther out.
+ * SPARE 1 turns the power-to-spare rule on, 0 leaves it off.
  * The peer changes its power five frames after a request (TTL 5 at most).
  * Simulated: no error of a frame, no MCS, no heat. Prints one line. */
 #include "ar_pwr_auto.h"
@@ -18,6 +19,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifndef SPARE_ON
+#define SPARE_ON(c, on) ar_pwr_auto_spare(c, (unsigned)(on))
+#endif
 
 static double lin(double db) { return pow(10, db / 10); }
 static double clean(double inv) { return inv < 1e-9 ? 90 : -10 * log10(inv); }
@@ -33,10 +38,10 @@ static int cmp(const void *a, const void *b) { double x = *(const double *)a, y 
 
 int main(int argc, char **argv)
 {
-	if (argc < 6) { fprintf(stderr, "pwr_sim MAX MIN DISTORTS EXTRA_DB SLOPE < frames\n"); return 2; }
+	if (argc < 7) { fprintf(stderr, "pwr_sim MAX MIN DISTORTS EXTRA_DB SLOPE SPARE [trace] < frames\n"); return 2; }
 	const int max = atoi(argv[1]), min = atoi(argv[2]), distorts = atoi(argv[3]);
 	const double extra = atof(argv[4]), slope = atof(argv[5]);
-	const int trace = argc > 6;
+	const int trace = argc > 7, spare = atoi(argv[6]);
 	struct ar_pwr_auto c; ar_pwr_auto_init(&c);
 	if (ar_pwr_auto_set_range(&c, 1, (unsigned)max, (unsigned)min)) { return 2; }
 	static double snrs[4000000], base[4000000];
@@ -45,7 +50,7 @@ int main(int argc, char **argv)
 	unsigned run = 0, worst = 0;
 	while (scanf("%lf %lf %lf %d %lf %d", &t, &snr, &gain, &width, &sent, &armed) == 6) {
 		if (!armed) { was = 0; continue; }
-		if (!was || t - last > 1) { ar_pwr_auto_reset(&c); power = max; ar_pwr_auto_peer(&c, (uint8_t)power); pending = 0; was = 1; last = t; }
+		if (!was || t - last > 1) { ar_pwr_auto_reset(&c); SPARE_ON(&c, spare); power = max; ar_pwr_auto_peer(&c, (uint8_t)power); pending = 0; was = 1; last = t; }
 		const double k = width == 40 ? 93.5 : width == 20 ? 95.5 : 97;
 		if (snr < 1) { snr = 1; }
 		double other = 1 / lin(snr) - 1 / lin(k - gain) - tx_noise(sent, distorts);

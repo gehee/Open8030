@@ -598,6 +598,13 @@ static void open8030_linked_tests(void)
 	assert(!ar_rf_host_power(0x02000009, range, 3, pout, &plen));
 	assert(!ar_rf_host_power(0x01000009, pin, 0, pout, &plen) && plen == 3 && !memcmp(pout, range, 3));
 	assert(ar_rf_host_power(0x01000099, pin, 0, pout, &plen) == -95 && plen == 0);
+	/* Power to spare: one byte, 0 or 1. */
+	{
+		uint8_t on = 2;
+		assert(ar_rf_host_spare_power(NULL, 1) == -22 && ar_rf_host_spare_power(&on, 1) == -22);
+		on = 1; assert(ar_rf_host_spare_power(&on, 0) == -22 && ar_rf_host_spare_power(&on, 2) == -22);
+		assert(!ar_rf_host_spare_power(&on, 1)); on = 0; assert(!ar_rf_host_spare_power(&on, 1));
+	}
 
 	/* GET 6: MCS and stock's link-rate model. */
 	uint8_t mcs_in[2] = {2, 0}, mcs_out[8];

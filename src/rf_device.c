@@ -3962,6 +3962,14 @@ int ar_rf_host_mcs_ceiling(const uint8_t *payload, size_t length)
 	return 0;
 }
 
+int ar_rf_host_spare_power(const uint8_t *payload, size_t length)
+{
+	if (!payload || length != 1 || payload[0] > 1) { return -22; }
+	if (ap_role) { return -95; }
+	ar_pwr_auto_spare(pwr_auto_context(), payload[0]);
+	return 0;
+}
+
 /* Duration of this monitor's six-step DEV frame only. The stock frame reader
  * (0x21acda) rounds each 640 ns duration separately before summing (0x21b008).
  * Prepare commands use 0x984; RX8, special user13 and TX0 use the other fields.

@@ -63,6 +63,11 @@
  * the reply is {in use, count}. */
 #define AR_REQ_RF_LINK_PROFILE UINT32_C(0x0c5a0038)
 #define AR_REQ_SPECTATOR_CAPS UINT32_C(0x0c5a0040)
+/* The ground's automatic power may go under what the SNR model asks for on a
+ * strong signal (AR_PWR_AUTO_SPARE_GAIN): one byte, 1 on, 0 off. Off at
+ * start and at every link's end: the host turns it on for the air units it
+ * is meant for. */
+#define AR_REQ_RF_SPARE_POWER UINT32_C(0x0c5a0043)
 /* Project-only read diagnostics through the original Linux daemon. Its
  * 0x4030d0 dispatcher consumes group 0x0c locally; group 0x01 is forwarded.
  * These aliases are not vendor commands. Never alias configuration/start. */

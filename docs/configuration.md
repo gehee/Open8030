@@ -168,6 +168,11 @@ time, with no restart, with request `0x0c5a0038`: one byte, the profile's index
 the profile in use and how many there are. Without `profiles` there is one: the
 block itself.
 
+Automatic power (SET 9, mode 1) can also go lower on a strong signal, by the
+receiver's gain (`AR_PWR_AUTO_SPARE_GAIN` in `include/ar_pwr_auto.h`). Off
+unless the ground's host asks with request `0x0c5a0043`, one byte: 1 on, 0 off.
+It goes off when the link ends.
+
 ```json
 "open8030": {
   "error_rule": {"hold_ms": 2000, "hold_max_ms": 15000},

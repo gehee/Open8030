@@ -192,6 +192,8 @@ const struct ar_rf_ap_info *ar_rf_ap_information(void);
 /* The highest MCS the receive policy may ask for (request 0x0c5a0036, one
  * byte: the stock MCS number, -2..13, or 0xff for none). Kept until changed. */
 int ar_rf_host_mcs_ceiling(const uint8_t *payload, size_t length);
+/* AR_REQ_RF_SPARE_POWER, on a ground: 1 on, 0 off; off again when the link ends. */
+int ar_rf_host_spare_power(const uint8_t *payload, size_t length);
 /* The frame and the AP's clock on it (both roles; ar_frame_stamp.h): what the
  * hosts' apps read their radio clock from. flags: 1 AP, 2 the AP's clock
  * known (an AP always; a ground once it took a stamp on this link), 4 the AP

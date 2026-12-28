@@ -30,7 +30,7 @@ void ar_pwr_auto_init(struct ar_pwr_auto *ctx)
 		.ceiling_slope_db10 = AR_PWR_AUTO_CEILING_SLOPE, .knee_dbm = AR_PWR_AUTO_KNEE_DBM,
 		.knee_slope_db10 = AR_PWR_AUTO_KNEE_SLOPE, .down_step = AR_PWR_AUTO_DOWN_STEP,
 		.up_step = AR_PWR_AUTO_UP_STEP, .up_hold_ms = AR_PWR_AUTO_UP_HOLD_MS,
-		.spare_gain = AR_PWR_AUTO_SPARE_GAIN, .short_gain = AR_PWR_AUTO_SHORT_GAIN,
+		.spare_gain = 0, .short_gain = AR_PWR_AUTO_SHORT_GAIN,
 		.spare_snr_db10 = AR_PWR_AUTO_SPARE_SNR_DB10};
 	ctx->max_dbm = ctx->min_dbm = 39;
 }
@@ -45,12 +45,20 @@ int ar_pwr_auto_set_range(struct ar_pwr_auto *ctx, unsigned on, unsigned max_dbm
 	return 0;
 }
 
+void ar_pwr_auto_spare(struct ar_pwr_auto *ctx, unsigned on)
+{
+	if (!ctx) { return; }
+	ctx->policy.spare_gain = on ? AR_PWR_AUTO_SPARE_GAIN : 0;
+	ctx->short_votes = 0;
+}
+
 void ar_pwr_auto_reset(struct ar_pwr_auto *ctx)
 {
 	if (!ctx) { return; }
 	ctx->peer_dbm = 0; ctx->window = 0; ctx->run = 0; ctx->filtered = 0; ctx->snr = 0; ctx->snr_db10 = 0; ctx->gain_x16 = 0;
 	ctx->verdict = 0; ctx->since_request = 0; ctx->slow_x16 = 0; ctx->best_dbm = 0; ctx->lower_since = 0; ctx->up_votes = 0;
 	ctx->up_at = 0; ctx->gain_peak_x16 = 0; ctx->peak_ms = 0; ctx->short_votes = 0;
+	ctx->policy.spare_gain = 0;
 }
 
 /* 10^(db10 / 100) x 2^16, db10 in -400..400: whole dB from a table, the

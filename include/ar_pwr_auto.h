@@ -50,7 +50,7 @@ struct ar_pwr_auto_policy {
 	uint16_t down_ms, overload_ms;
 	uint16_t up_hold_ms;         /* no model down this long after an up */
 	uint8_t up_records, down_records;
-	/* Power to spare (below): 0 turns the rule off. */
+	/* Power to spare (below): 0, the default, is the rule off. */
 	uint8_t spare_gain;          /* the gain power is brought down towards */
 	uint8_t short_gain;          /* over it the power comes back up */
 	int16_t spare_snr_db10;      /* under it the gain has no say: the model alone */
@@ -190,6 +190,9 @@ int ar_pwr_auto_db10(uint32_t raw);
  * the Nexus's 255 -> 107 mW on average, SNR 22.0 dB both, the worst 5% 20.8 ->
  * 20.4; three outdoor flights that need the power 294-316 -> 279-301 mW, the
  * worst 1% and 5% the same. 68/74 saved a little more for twice the changes.
+ * Off until the host asks for it (AR_REQ_RF_SPARE_POWER), and off again when
+ * the link ends: flown with the Nexus X5S only, so kestrel-gnd asks for it
+ * with that air unit. Off, every request is what it was without the rule.
  * Measured on the VRX Pro only. Another ground with another receiver in front
  * of the radio may read another gain for the same signal: re-measure (the
  * SNR limit still brings the power back if it is wrong). */
@@ -209,8 +212,11 @@ void ar_pwr_auto_init(struct ar_pwr_auto *ctx);
 /* SET 9 {mode, max, min} on the requesting side: mode 1 on, 0 off. -22
  * for a range outside 9..39 dBm or min above max. */
 int ar_pwr_auto_set_range(struct ar_pwr_auto *ctx, unsigned on, unsigned max_dbm, unsigned min_dbm);
+/* The power-to-spare rule on or off (AR_PWR_AUTO_SPARE_GAIN). */
+void ar_pwr_auto_spare(struct ar_pwr_auto *ctx, unsigned on);
 /* A link ends or starts: the record history and the peer's power go (a
- * peer goes back to its own reset power when the link drops). */
+ * peer goes back to its own reset power when the link drops), and the
+ * power-to-spare rule is off. */
 void ar_pwr_auto_reset(struct ar_pwr_auto *ctx);
 /* One record. Returns 1 with *target_dbm and *direction (1 up, 2 down)
  * when a request is due; the caller sends it and reports it with
