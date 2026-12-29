@@ -10,6 +10,7 @@ does not establish compatibility between products, transports or revisions.
 | Profile | Hardware / scope |
 |---|---|
 | `ascent-vrx.c` | Regular Ascent VRX, SDIO DEV; matched v0.2.0 bench profile |
+| `ascent-f401.c` | CADDX Ascent HD Goggles CX10 (board 401, F401), SDIO DEV; recovered offline, RF-unverified |
 | `ascent-lite.c` | Upstream Lite profile, SDIO AP |
 | `ascent-lite-plus.c` | Upstream Lite Plus profile, SDIO AP |
 | `ascent-gt-pro.c` | Ascent GT Pro 4W (board 4861), SDIO AP with two antennas and an external amplifier; loaded from RAM on hardware, linked at 25 mW with live video sent to a P1 Nano VRX |
@@ -79,6 +80,60 @@ research artifacts are not needed to compile the included C sources.
 For a new target, record its board/revision, transport, source provenance, pin and
 power assumptions, and hardware results. Reuse data only after comparing it;
 different interfaces or RF circuitry may require driver changes as well.
+
+## Ascent HD Goggles CX10 (F401)
+
+`ascent-f401.c` is the receiver profile recovered offline from the CX10
+goggles' stock 18.21.17 `bb_demo_gnd_3v3.img`. It contains 704
+register-default records, 26 pin records, 25 FCH keys and 19 flash-part
+descriptors. No executable vendor code, loader JSON or unit-specific
+calibration is included. **RF-unverified:** this profile has not run on
+CX10 hardware. CX10 units running fpvOS today use `ascent-vrx.c`; test this
+one on the goggles (link, AGC/RSSI, MCS range, pairing persistence, factory
+calibration) before it replaces that.
+
+Provenance (SHA-256):
+
+- Stock container: `fc8449ccb206308ab33e36960e1437aab179cbc97ca92de44f503bab4a70814f`
+- Defaults, 5,632 bytes: `16a93336e5ca47c27dca5f469073164a5981491617250c666fb7631d659e05b4`
+- Pins, 104 bytes: `b7c03464bd9bf9d236af0a769bb2831a227c4df611e96ec5adc46d6e7026d78a`
+- FCH keys, 100 bytes: `a4054a19a2d4d5cd21b788d0a39b55f046ac72ddcf831167f9b6563b0c3af75c`
+
+Defaults are the first 704 baseband writes of the stock init function at
+`0x223abc`, one per offset, from an emulated run. That function picks values
+by chip revision (`0x2633f4`), role (`0x2633f0`) and clock (`0x2633f5` bit 1),
+so the run needs what the goggles boot with: revision 1 (the only one
+Open8030 accepts), DEV, and the 200 MHz clock of the stock
+`bb_config_gnd.json`. Left at zero, 68 records come out wrong. Writes after
+the first 704 are calibration and runtime steps and are not recorded; for
+example, `ar_rf_calibrate()` does the per-user `0xb00`-`0xb38` ones.
+
+The result equals `ascent-vrx.c` in all but one record: `BB+0x974` is
+`0x22000060` here and `0x4a000060` there. Whether that comes from the board
+or from the stock version (18.21.17 against 18.21.10) is not known.
+
+Pins come from the stock early initializer at `0x20529a` (26 `pinmux_set`
+calls), resolved through the function table at `0x266a6c`; bank 3 pins 0-3
+carry pad `0x12`. The records equal those of `ascent-lite.c` and
+`ascent-lite-plus.c`. Against the regular VRX's 29 records, A0/A3/B2 are
+absent and A1/A2/C0/C3/C4/D11/D12 select different functions.
+
+`io_domains` is 4, as in the Lite profiles: stock early init sets GPIO+0
+bit 2 (bank 3) and does not touch bit 1 (bank 2). The flash-part table is
+the stock JEDEC table; SFDP discovery remains the primary path.
+
+Offline build (compile/package only, not a hardware result):
+
+```sh
+./open8030 image --profile profiles/ascent-f401.c \
+  --cflags='-DAR_FACTORY_OPTIONAL' \
+  --output .local/open8030-ascent-f401.img \
+  --build-dir .local/build-ascent-f401
+```
+
+No `AR_ROLE_AP` flag: DEV baseline over SDIO. A host integration must
+supply the receiver configuration and the unit's factory power
+calibration, as stock startup does.
 
 ## BETAFPV P1 Air Unit
 
